@@ -1,246 +1,273 @@
-import BF.Window
+import BF.Packing
+import BF.Exterior
 
 /-!
-# Overlapping windows
+# Certificates for the overlapping-window induction
 
-A board stores pair types, not gap lengths. This avoids normalizing the
-direction after a slide: both orientations are kept. Once the two overlapping
-boards are fixed only the comparison of the two extreme names is missing.
-We need only *necessary* conditions at every deletion, never a realization
-algorithm for arbitrary surviving boards.
+A window is an arrow between its two shorter windows. A row of a table
+stores the packed profile, the two shorter row numbers, and a potential.
+All possible extensions must either contradict a necessary condition,
+increase the potential strictly, or appear in the next table at equal
+potential. On a closed walk all potentials must be equal. This verifies
+the sliding deletions without asking the kernel to find components.
+
+The generator is untrusted. In particular we check the bounds of each
+successor interval, the overlap, every possible missing pair type, and
+that the surviving boards still have room to grow.
 -/
-namespace BF.Slide
+namespace BF.Cert
 
-abbrev Board := List (List ℕ)
+structure Table where
+  size : ℕ
+  data : ℕ
 
-def tab (k : ℕ) (g : Profile) : Board :=
-  (List.range k).map fun x => (List.range k).map fun y => g x y
+namespace Table
 
-def get (t : Board) : Profile := fun x y => ((t[x]?).getD [])[y]?.getD 0
+-- A record has 330 profile bits, five 10-bit fields and one 4-bit witness.
+def field (t : Table) (i start mask : ℕ) := (t.data >>> (384*i + start)) &&& mask
+def board (t : Table) (i : ℕ) := t.field i 0 (2^330 - 1)
+def src (t : Table) (i : ℕ) := t.field i 330 1023
+def dst (t : Table) (i : ℕ) := t.field i 340 1023
+def weight (t : Table) (i : ℕ) := t.field i 350 1023
+def lo (t : Table) (i : ℕ) := t.field i 360 1023
+def hi (t : Table) (i : ℕ) := t.field i 370 1023
+def missing (t : Table) (i : ℕ) := t.field i 380 15
 
-theorem tab_get (k : ℕ) (g : Profile) : Agree k (get (tab k g)) g := by
-  intro x y hx hy
-  simp [get, tab, hx, hy]
+end Table
 
-theorem tab_congr {k : ℕ} {g h : Profile} (he : Agree k g h) : tab k g = tab k h := by
-  apply List.map_congr_left
-  intro x hx
-  apply List.map_congr_left
-  intro y hy
-  exact he x y (List.mem_range.mp hx) (List.mem_range.mp hy)
+abbrev Initial (t : Table) : Prop := t.size = 2 ∧ t.board 0 = 2 ∧ t.board 1 = 3 ∧
+  t.src 0 = 0 ∧ t.src 1 = 0 ∧ t.dst 0 = 0 ∧ t.dst 1 = 0
 
-def before (k : ℕ) (t : Board) := tab k (get t)
-def after (k : ℕ) (t : Board) := tab k (interval (get t) 1)
+/-- The order at the first quadruple, in either direction on D. -/
+def model (s : Bool) : Profile := fun x y =>
+  if x = y then 0 else if ((decide (x < y) == ((x+y)%2 == 1)) == s) then 3 else 2
 
-theorem before_tab {k m : ℕ} (h : k ≤ m) (g : Profile) :
-    before k (tab m g) = tab k g := by
-  apply tab_congr
-  exact fun x y hx hy => tab_get m g x y (hx.trans_le h) (hy.trans_le h)
+def firstFour (c : ℕ) : Bool :=
+  let m := model (forward (unpack c 0 1))
+  (List.range 4).all fun x => (List.range 4).all fun y => m x y == unpack c x y
 
-theorem after_tab {k m : ℕ} (h : k < m) (g : Profile) :
-    after k (tab m g) = tab k (interval g 1) := by
-  apply tab_congr
-  intro x y hx hy
-  exact tab_get m g (1+x) (1+y) (by omega) (by omega)
+abbrev Final (t : Table) : Prop :=
+  (List.range t.size).all (fun i => firstFour (t.board i)) = true
 
-def glue (k : ℕ) (l r : Board) (tag : ℕ) : Board :=
-  tab (k+1) fun x y =>
-    if x < k && y < k then get l x y
-    else if x = 0 then tag
-    else if y = 0 then revTag tag
-    else get r (x-1) (y-1)
+def room (k : ℕ) (u : Table) (i : ℕ) : Bool :=
+  let x := u.missing i
+  x < k && (List.range k).all fun y => unpack (u.board i) x y != 1
 
-theorem glue_tab {k : ℕ} (hk : 0 < k) {g : Profile} (hs : Shape (k+1) g) :
-    glue k (tab k g) (tab k (interval g 1)) (g 0 k) = tab (k+1) g := by
-  apply tab_congr
-  intro x y hx hy
-  simp only [Bool.and_eq_true, decide_eq_true_eq]
-  split
-  · rename_i h; exact tab_get k g x y h.1 h.2
-  · split
-    · have : y = k := by omega
-      subst_vars
-      rfl
-    · split
-      · have : x = k := by omega
-        subst x y
-        exact (hs.tags 0 k hk (by omega)).2.symm
-      · rw [tab_get k (interval g 1) _ _ (by omega) (by omega)]
-        unfold interval
-        rw [show 1+(x-1) = x by omega, show 1+(y-1) = y by omega]
+/-- The next table is sorted by source as well. The two boundary tests
+below certify that no matching suffix can fall outside [lo, hi). -/
+def bounds (u : Table) (i : ℕ) : Bool :=
+  (i+1 ≥ u.size || u.src i ≤ u.src (i+1)) &&
+  (u.lo i == 0 || u.src (u.lo i - 1) < u.dst i) &&
+  (u.hi i == u.size || u.dst i < u.src (u.hi i)) && u.lo i ≤ u.hi i && u.hi i ≤ u.size
 
-/-- The order read from the parity bits must be transitive, and a unit
-step may have no other recorded point strictly inside it. -/
-def coherent (k : ℕ) (g : Profile) : Bool :=
-  let ns := List.range k
-  ns.all fun x => ns.all fun y =>
-    (!(g x y == 1) || ns.all fun z => x == z || !around g x z y) &&
-    (!around g 0 x y || ns.all fun z => !around g 0 y z || around g 0 x z)
+def badUnit (k : ℕ) (g : Profile) (h : ℕ) : Bool :=
+  let x := h % 16
+  let y := (h >>> 4) % 16
+  let z := (h >>> 8) % 16
+  x < k && y < k && z < k && x != z && g x y == 1 && around g x z y
 
-theorem coherent_sound {k : ℕ} {g : Profile} (hs : Shape k g) : coherent k g = true := by
-  simp only [coherent, List.all_eq_true, List.mem_range, Bool.and_eq_true,
-    Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq]
-  intro x hx y hy
+def badOrder (k : ℕ) (g : Profile) (h : ℕ) : Bool :=
+  let x := h % 16
+  let y := (h >>> 4) % 16
+  let z := (h >>> 8) % 16
+  x < k && y < k && z < k && around g 0 x y && around g 0 y z && !around g 0 x z
+
+/-- A hint either points to a retained extension, proves strict increase,
+or supplies a short contradiction (unit gap, order, or failed trials). -/
+def checkMove (k : ℕ) (u v : Table) (i j tag h : ℕ) : Bool :=
+  let c := join k (u.board i) (u.board j) tag
+  let p := h >>> 3
+  match h % 8 with
+  | 0 => u.weight i == u.weight j && p < v.size && v.src p == i && v.dst p == j && v.board p == c
+  | 1 => u.weight i < u.weight j
+  | 2 => badUnit (k+1) (unpack c) p
+  | 3 => badOrder (k+1) (unpack c) p
+  | 4 => blocked (k+1) (unpack c) p
+  | _ => false
+
+def checkRow (k : ℕ) (u v : Table) (i hints : ℕ) : Bool :=
+  bounds u i && room k u i &&
+    (List.range (u.hi i - u.lo i)).all fun offset =>
+      [1,2,3,4].all fun tag =>
+        let h := (hints >>> (196*(4*offset+tag-1))) &&& (2^196 - 1)
+        checkMove k u v i (u.lo i + offset) tag h
+
+def Rows (k : ℕ) (u v : Table) (a b : ℕ) : Prop :=
+  ∀ i, a ≤ i → i < b → ∃ h, checkRow k u v i h = true
+
+abbrev Layer (k : ℕ) (u v : Table) := Rows k u v 0 u.size
+
+/-- Break evaluation into small independent reductions. The bounds in the
+conclusion, including the final endpoint, are checked rather than assumed. -/
+def check (k : ℕ) (u v : Table) (b : ℕ) : ℕ → List ℕ → Bool
+  | a, [] => a == b
+  | a, h::hs => checkRow k u v a h && check k u v b (a+1) hs
+
+variable {k a b d : ℕ} {u v : Table}
+
+theorem Rows.of_check (hs : List ℕ) (ht : check k u v b a hs = true) : Rows k u v a b := by
+  induction hs generalizing a with
+  | nil => simp only [check, beq_iff_eq] at ht; intro i hi hj; omega
+  | cons h hs ih =>
+    rw [check, Bool.and_eq_true] at ht
+    intro i hi hj
+    rcases hi.eq_or_lt with rfl | hl
+    · exact ⟨h, ht.1⟩
+    · exact ih ht.2 i hl hj
+
+theorem Rows.append (x : Rows k u v a b) (y : Rows k u v b d) : Rows k u v a d := by
+  intro i hi hj
+  rcases lt_or_ge i b with h | h
+  · exact x i hi h
+  · exact y i h hj
+
+private theorem Layer.valid (ok : Layer k u v) (i : ℕ) (hi : i < u.size) :
+    bounds u i = true ∧ room k u i = true := by
+  obtain ⟨h,hh⟩ := ok i (Nat.zero_le _) hi
+  exact (Bool.and_eq_true_iff.mp hh).1 |> Bool.and_eq_true_iff.mp
+
+private theorem Layer.sorted (ok : Layer k u v) {i j : ℕ} (le : i ≤ j) (hj : j < u.size) :
+    u.src i ≤ u.src j := by
+  induction j, le using Nat.le_induction with
+  | base => exact le_rfl
+  | succ j _ ih =>
+    have h := (ok.valid j (by omega)).1
+    simp only [bounds, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+    exact le_trans (ih (by omega)) (h.1.1.1.1.resolve_left (by omega))
+
+private theorem Layer.range (ok : Layer k u v) {i j : ℕ} (hi : i < u.size)
+    (hj : j < u.size) (he : u.dst i = u.src j) : u.lo i ≤ j ∧ j < u.hi i := by
+  have h := (ok.valid i hi).1
+  simp only [bounds, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨_,hl⟩,hr⟩,h₁⟩,h₂⟩ := h
   constructor
-  · by_cases h : g x y = 1
-    · right; intro z hz
-      exact or_iff_not_imp_left.mpr fun hn => hs.unit x y z hx hy hz hn h
-    · left; simp [h]
-  · cases h : around g 0 x y with
-    | false => exact Or.inl rfl
-    | true =>
-      right; intro z hz
-      cases h' : around g 0 y z with
-      | false => exact Or.inl rfl
-      | true => exact Or.inr (hs.trans x y z hx hy hz h h')
+  · by_contra! hlt
+    have := ok.sorted (show j ≤ u.lo i - 1 by omega) (by omega)
+    omega
+  · by_contra! hle
+    have := ok.sorted hle hj
+    omega
 
-structure Arrow where
-  src : Board
-  dst : Board
-  board : Board
+private theorem move_sound {i j tag h : ℕ} {q : Port → ℕ}
+    (ok : checkMove k u v i j tag h = true)
+    (hs : Shape (k+1) (unpack (join k (u.board i) (u.board j) tag)))
+    (hl : Local (k+1) (unpack (join k (u.board i) (u.board j) tag)) q) :
+    u.weight i < u.weight j ∨
+    (u.weight i = u.weight j ∧ ∃ p, p < v.size ∧ v.src p = i ∧ v.dst p = j ∧
+      v.board p = join k (u.board i) (u.board j) tag) := by
+  unfold checkMove at ok
+  dsimp only at ok
+  split at ok
+  · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at ok
+    exact .inr ⟨ok.1.1.1.1, _, ok.1.1.1.2, ok.1.1.2, ok.1.2, ok.2⟩
+  · exact .inl (of_decide_eq_true ok)
+  · simp only [badUnit, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, beq_iff_eq] at ok
+    obtain ⟨⟨⟨⟨⟨hx,hy⟩,hz⟩,hne⟩,hu⟩,hc⟩ := ok
+    rw [hs.unit _ _ _ hx hy hz hne hu] at hc
+    contradiction
+  · simp only [badOrder, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at ok
+    obtain ⟨⟨⟨⟨⟨hx,hy⟩,hz⟩,h₁⟩,h₂⟩,h₃⟩ := ok
+    rw [hs.trans _ _ _ hx hy hz h₁ h₂] at h₃
+    contradiction
+  · exact (blocked_sound hl ok).elim
+  · contradiction
 
-def extend (keep : ℕ → Profile → Bool) (k : ℕ) (ts : List Board) : List Arrow :=
-  let heads := ts.map fun t => (t, before (k-1) t)
-  ts.flatMap fun l =>
-    let tail := after (k-1) l
-    heads.flatMap fun (r,head) =>
-      if tail == head then
-        [1,2,3,4].filterMap fun v =>
-          let b := glue k l r v
-          if coherent (k+1) (get b) && keep (k+1) (get b) then some ⟨l,r,b⟩ else none
-      else []
+private theorem Layer.checked (ok : Layer k u v) {i j tag : ℕ} (hi : i < u.size)
+    (hj : j < u.size) (he : u.dst i = u.src j) (ht : tag ∈ [1,2,3,4]) :
+    ∃ h, checkMove k u v i j tag h = true := by
+  obtain ⟨h,hh⟩ := ok i (Nat.zero_le _) hi
+  obtain ⟨hl,hr⟩ := ok.range hi hj he
+  have a := List.all_eq_true.mp (Bool.and_eq_true_iff.mp hh).2 (j - u.lo i)
+    (List.mem_range.mpr (by omega))
+  have b := List.all_eq_true.mp a tag ht
+  rw [Nat.add_sub_of_le hl] at b
+  exact ⟨_, b⟩
 
-def peel (as : List Arrow) := as.filter fun a =>
-  (as.any fun b => b.dst == a.src) && (as.any fun b => b.src == a.dst)
-
-def strip : ℕ → List Arrow → List Arrow
-  | 0, as => as
-  | fuel+1, as =>
-    let bs := peel as
-    if bs.length = as.length then as else strip fuel bs
-
-def slide (keep : ℕ → Profile → Bool) (k : ℕ) (ts : List Board) : List Board :=
-  let as := extend keep k ts
-  (strip as.length as).map Arrow.board
-
-def start : List Board := [[[0,2],[3,0]], [[0,3],[2,0]]]
-
-/-- Some recorded point has its immediate successor outside this window. -/
-def room (k : ℕ) (b : Board) := (List.range k).any fun x =>
-  (List.range k).all fun y => get b x y != 1
-
-def run (keep final : ℕ → Profile → Bool) : ℕ → ℕ → List Board → Bool
-  | 0, k, ts => ts.all fun t => final k (get t)
-  | fuel+1, k, ts => ts.all (room k) && run keep final fuel (k+1) (slide keep k ts)
-
-section Soundness
 variable {n : ℕ} [NeZero n] (e : Equiv.Perm (Fin n))
 
-theorem shift (i : Fin n) : interval (profile e i) 1 = profile e (i+1) := by
-  funext x y
-  have addOne (u : ℕ) : Fin.ofNat n (1+u) = 1 + Fin.ofNat n u := by
-    ext
-    simp only [Fin.ofNat, Fin.val_add, Fin.val_one']
-    rw [← Nat.add_mod]
-  simp only [interval, profile, addOne, add_assoc]
+/-- The table contains the actual cyclic walk, with the overlap indices
+witnessed simultaneously. No injectivity of the table is needed. -/
+def Occurs (k : ℕ) (t : Table) := ∃ idx : Fin n → ℕ, ∀ i,
+  idx i < t.size ∧ t.board (idx i) = code e i k ∧ t.dst (idx i) = t.src (idx (i+1))
 
-def occurs (k : ℕ) (ts : List Board) := ∀ i, tab k (profile e i) ∈ ts
+theorem initial_sound (hn : 3 ≤ n) (ho : n % 2 = 1) (ha : Avoids e) (h : Initial u) :
+    Occurs e 2 u := by
+  obtain ⟨sz,b₀,b₁,s₀,s₁,d₀,d₁⟩ := h
+  refine ⟨fun i => if profile e i 0 1 = 2 then 0 else 1, fun i => ?_⟩
+  have htag := noUnit hn ho e ha i
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at htag
+  rw [code_two]
+  dsimp only
+  rcases htag with h | h <;> rw [h] <;> split_ifs <;> simp_all
 
-def edge (k : ℕ) (i : Fin n) : Arrow :=
-  ⟨tab k (profile e i), tab k (profile e (i+1)), tab (k+1) (profile e i)⟩
+private theorem cyclic_eq (f : Fin n → ℕ) (h : ∀ i, f i ≤ f (i+1)) (i : Fin n) :
+    f i = f (i+1) := by
+  have walk (j : Fin n) (m : ℕ) : f j ≤ f (j + Fin.ofNat n m) := by
+    induction m with
+    | zero => simp
+    | succ m ih =>
+      have add : Fin.ofNat n (m+1) = Fin.ofNat n m + 1 := by
+        ext
+        simp only [Fin.ofNat, Fin.val_add, Fin.val_one']
+        rw [← Nat.add_mod]
+      rw [add, ← add_assoc]
+      exact ih.trans (h _)
+  exact le_antisymm (h i) (by simpa using walk (i+1) (i - (i+1)).val)
 
-/-- A counterexample is a closed walk, so none of its arrows is ever peeled. -/
-theorem strip_sound {k : ℕ} (fuel : ℕ) (as : List Arrow)
-    (h : ∀ i, edge e k i ∈ as) : ∀ i, edge e k i ∈ strip fuel as := by
-  induction fuel generalizing as with
-  | zero => exact h
-  | succ f ih =>
-    rw [strip]
-    split
-    · exact h
-    · apply ih
-      intro i
-      simp only [peel, List.mem_filter, Bool.and_eq_true, List.any_eq_true, beq_iff_eq]
-      exact ⟨h i, ⟨edge e k (i-1), h _, by simp [edge]⟩, ⟨edge e k (i+1), h _, rfl⟩⟩
+variable (hn : 5 ≤ n) (ho : n % 2 = 1) (ha : Avoids e)
+include hn ho ha
 
-variable (geom : ∀ (i : Fin n) (k : ℕ), k ≤ n → ∀ g, Agree k g (profile e i) →
-  Shape k g ∧ Local k g (rank e i))
-include geom
+theorem advance (hk : 2 ≤ k) (hb : k ≤ 10) (ok : Layer k u v)
+    (prev : k ≤ n ∧ Occurs e k u) : k+1 ≤ n ∧ Occurs e (k+1) v := by
+  obtain ⟨hlen,idx,h⟩ := prev
+  have long : k+1 ≤ n := by
+    have hl := (geometry hn ho e ha 0 k hlen _ (unpack_code hn ho e ha 0 k hlen (by omega))).2
+    have hr := (ok.valid _ (h 0).1).2
+    simp only [room, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range,
+      bne_iff_ne, (h 0).2.1] at hr
+    let p : Port := (u.missing (idx 0),true)
+    have hp : rank e 0 p < n := Fin.isLt _
+    by_contra! hle
+    have hit := (hl.known p hr.1 _ (show rank e 0 p < k by omega)).mp rfl
+    exact (hr.2 _ (by omega)) (beq_iff_eq.mp hit)
+  have moves (i : Fin n) : u.weight (idx i) < u.weight (idx (i+1)) ∨
+      (u.weight (idx i) = u.weight (idx (i+1)) ∧ ∃ p, p < v.size ∧ v.src p = idx i ∧
+        v.dst p = idx (i+1) ∧ v.board p = code e i (k+1)) := by
+    let tag := profile e i 0 k
+    have hs := (geometry hn ho e ha i (k+1) long _ (fun _ _ _ _ => rfl)).1
+    have ht : tag ∈ [1,2,3,4] := (hs.tags 0 k (by omega) (by omega)).1
+    obtain ⟨hint,hintOk⟩ := ok.checked (h i).1 (h (i+1)).1 (h i).2.2 ht
+    have eq : join k (u.board (idx i)) (u.board (idx (i+1))) tag = code e i (k+1) := by
+      rw [(h i).2.1, (h (i+1)).2.1]; exact code_join e i k hk hb
+    have geo := geometry hn ho e ha i (k+1) long _ (unpack_code hn ho e ha i (k+1) long (by omega))
+    rw [← eq] at geo ⊢
+    exact move_sound hintOk geo.1 geo.2
+  have eq := cyclic_eq (fun i => u.weight (idx i)) (fun i =>
+    (moves i).elim Nat.le_of_lt (fun he => he.1.le))
+  choose next hnxt using fun i => ((moves i).resolve_left (eq i).not_lt).2
+  exact ⟨long,next,fun i => ⟨(hnxt i).1, (hnxt i).2.2.2,
+    (hnxt i).2.2.1.trans (hnxt (i+1)).2.1.symm⟩⟩
 
-theorem start_sound (hn : 2 ≤ n) (hu : ∀ i, profile e i 0 1 ∈ [2,3]) : occurs e 2 start := by
+omit hn ho ha in
+private theorem model_progress (s : Bool) : advances 4 (model s) = true := by
+  cases s <;> decide +kernel
+
+theorem finish (h : Final u) (last : 11 ≤ n ∧ Occurs e 11 u) :
+    ∀ i, Progress (profile e i) (rank e i) := by
+  obtain ⟨hlen,idx,hidx⟩ := last
   intro i
-  have hs := (geom i 2 hn _ (fun _ _ _ _ => rfl)).1
-  have hre := (hs.tags 0 1 (by decide) (by decide)).2
-  have ht : tab 2 (profile e i) = [[0,profile e i 0 1],[revTag (profile e i 0 1),0]] := by
-    change [[profile e i 0 0,profile e i 0 1],[profile e i 1 0,profile e i 1 1]] = _
-    rw [hs.diag 0 (by decide), hs.diag 1 (by decide), hre]
-  rw [ht]
-  rcases List.mem_cons.mp (hu i) with h | h
-  · rw [h]; decide
-  · rw [List.mem_singleton.mp h]; decide
+  have hf := List.all_eq_true.mp h _ (List.mem_range.mpr (hidx i).1)
+  rw [(hidx i).2.1] at hf
+  let s := forward (unpack (code e i 11) 0 1)
+  have hg : Agree 4 (model s) (profile e i) := by
+    intro x y hx hy
+    have hc := List.all_eq_true.mp (List.all_eq_true.mp hf x (List.mem_range.mpr hx)) y
+      (List.mem_range.mpr hy)
+    exact (beq_iff_eq.mp hc).trans (unpack_code hn ho e ha i 11 hlen le_rfl x y (by omega) (by omega))
+  have hl := (geometry hn ho e ha i 4 (by omega) _ hg).2
+  have hp := advances_sound hl (model_progress s)
+  unfold Progress at hp
+  rw [hg 0 1 (by decide) (by decide), hg 1 2 (by decide) (by decide)] at hp
+  exact hp
 
-theorem enough {k : ℕ} {ts : List Board} (hk : k ≤ n) (h : occurs e k ts)
-    (hr : ts.all (room k) = true) : k < n := by
-  let t := tab k (profile e 0)
-  have hl := (geom 0 k hk (get t) (tab_get k _)).2
-  have ht := List.all_eq_true.mp hr t (h 0)
-  simp only [room, List.any_eq_true, List.mem_range, List.all_eq_true] at ht
-  obtain ⟨x,hx,ho⟩ := ht
-  let p : Port := (x,true)
-  have hp : rank e 0 p < n := Fin.isLt _
-  by_contra! hle
-  have gy := (hl.known p hx (rank e 0 p) (by omega)).mp rfl
-  have notUnit := ho (rank e 0 p) (by omega)
-  simp [unitAt, p] at gy
-  simp [p, gy] at notUnit
-
-variable {keep : ℕ → Profile → Bool}
-  (sound : ∀ {k g q}, Local k g q → keep k g = true)
-include sound
-
-theorem extend_sound {k : ℕ} {ts : List Board} (hk : 0 < k) (hle : k+1 ≤ n)
-    (h : occurs e k ts) (i : Fin n) : edge e k i ∈ extend keep k ts := by
-  let g := profile e i
-  let l := tab k g
-  let r := tab k (profile e (i+1))
-  have he : after (k-1) l = before (k-1) r := by
-    unfold l r g
-    rw [after_tab (by omega), before_tab (by omega), shift]
-  have hshape := (geom i (k+1) hle g (fun _ _ _ _ => rfl)).1
-  have glued : glue k l r (g 0 k) = tab (k+1) g := by
-    unfold l r
-    rw [← shift, glue_tab hk hshape]
-  obtain ⟨hs,hl⟩ := geom i (k+1) hle _ (tab_get _ _)
-  unfold extend
-  refine List.mem_flatMap.mpr ⟨l, h i, ?_⟩
-  refine List.mem_flatMap.mpr ⟨(r,before (k-1) r), List.mem_map.mpr ⟨r,h (i+1),rfl⟩, ?_⟩
-  simp only [he, beq_self_eq_true, ↓reduceIte]
-  apply List.mem_filterMap.mpr
-  refine ⟨g 0 k, (hshape.tags 0 k hk (by omega)).1, ?_⟩
-  simp only [glued, g, coherent_sound hs, sound hl, Bool.and_self, ↓reduceIte]
-  rfl
-
-theorem run_sound {final : ℕ → Profile → Bool}
-    (last : ∀ {k g q}, Local k g q → final k g = true → Progress g q)
-    (fuel k : ℕ) (ts : List Board) (hk : 2 ≤ k) (hle : k ≤ n) (h : occurs e k ts)
-    (hsize : 3 ≤ k+fuel)
-    (ht : run keep final fuel k ts = true) : ∀ i, Progress (profile e i) (rank e i) := by
-  induction fuel generalizing k ts with
-  | zero =>
-    intro i
-    have hl := (geom i k hle _ (tab_get _ _)).2
-    have hp := last hl (List.all_eq_true.mp ht _ (h i))
-    unfold Progress at hp ⊢
-    rw [tab_get k _ 0 1 (by omega) (by omega)] at hp
-    rw [tab_get k _ 1 2 (by omega) (by omega)] at hp
-    exact hp
-  | succ f ih =>
-    rw [run, Bool.and_eq_true] at ht
-    have hs := enough e geom hle h ht.1
-    apply ih (k+1) (slide keep k ts) (by omega) hs _ (by omega) ht.2
-    intro i
-    exact List.mem_map.mpr ⟨edge e k i,
-      strip_sound e _ _ (extend_sound e geom sound (by omega) hs h) i, rfl⟩
-
-end Soundness
-end BF.Slide
+end BF.Cert

@@ -20,9 +20,6 @@ theorem shortTrial {n : ℕ} [NeZero n] (hn : 3 ≤ n) (ho : n % 2 = 1)
     have h := hu 0
     unfold profile encode at h
     split_ifs at h <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at h <;> omega
-  have geo := geometry h5 ho e ha
-  have initial := Slide.start_sound e geo (by omega) hu
-  exact noProgress h5 ho e (Slide.run_sound e geo survives_sound advances_sound 9 2 Slide.start
-    (by decide) (by omega) initial (by decide) windowCalculation)
+  exact noProgress h5 ho e (windowCalculation h5 ho e ha)
 
 end BF

@@ -142,13 +142,46 @@ theorem provesLt_sound (h : Local k g q) (he : Good q es) {p r : Port}
 end Exterior
 open Exterior
 
-/-- No contradiction found among the failed tests of this window. -/
-def survives (k : ℕ) (g : Profile) : Bool := (solve k g k).isSome
+namespace Cert
 
-theorem survives_sound {k : ℕ} {g : Profile} {q : Port → ℕ}
-    (h : Local k g q) : survives k g = true := by
-  obtain ⟨es,e,_⟩ := solve_sound h le_rfl
-  simp [survives, e]
+/-- Six bits per selected interval: start plus one in the low four,
+    then the index of the length in `[1,3,5,7]`. Zero terminates the list. -/
+private def selected (k : ℕ) (g : Profile) : ℕ → ℕ → List Rule
+  | 0, _ => []
+  | fuel+1, hint =>
+    if hint == 0 then [] else
+    let a := hint % 16 - 1
+    let d := 2 * (hint / 16 % 4) + 1
+    if a+d < k then rule k g a d :: selected k g fuel (hint / 64) else []
+
+private theorem selected_sound {k : ℕ} {g : Profile} {q : Port → ℕ} (h : Local k g q)
+    (fuel hint : ℕ) : ∀ c ∈ selected k g fuel hint, ∃ s ∈ c, Good q s := by
+  induction fuel generalizing hint with
+  | zero => simp [selected]
+  | succ fuel ih =>
+    rw [selected]
+    dsimp only
+    split
+    · simp
+    split
+    · rename_i had
+      intro c hc
+      rcases List.mem_cons.mp hc with rfl | hc
+      · exact rule_sound h had (by simp; omega)
+      · exact ih _ c hc
+    · simp
+
+/-- A hint selects tests, not assumptions: any detected contradiction is genuine. -/
+def blocked (k : ℕ) (g : Profile) (hint : ℕ) : Bool :=
+  (propagate k (selected k g 32 hint) ((2*k)^2+1) []).isNone
+
+theorem blocked_sound {k : ℕ} {g : Profile} {q : Port → ℕ} {hint : ℕ}
+    (h : Local k g q) (hb : blocked k g hint = true) : False := by
+  obtain ⟨es,e,_⟩ := propagate_sound (k := k) (selected_sound h 32 hint)
+    ((2*k)^2+1) (es := []) (by simp [Good])
+  simp [blocked, e] at hb
+
+end Cert
 
 /-- At the first quadruple, infer `A < B < Y` by combining its short tests. -/
 def advances (k : ℕ) (g : Profile) : Bool :=

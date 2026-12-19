@@ -32,13 +32,56 @@ theorem locate_eq (h : Local k g q) {p : Port} (hp : p.1 < k) :
     rw [(h.known p hp y hy).mpr hit, min_eq_left hy.le]
     rfl
 
-private def ordered (xs : List Port) : Edges :=
-  (xs ×ˢ xs).filter fun e => xs.idxOf e.1 < xs.idxOf e.2
+private def ordered : List Port → Edges
+  | [] => []
+  | p :: ps => ps.map (p, ·) ++ ordered ps
+
+private theorem ordered_spec {ys : List Port}
+    (sorted : ys.Pairwise (fun p r => q p ≤ q r)) (p r : Port) :
+    ((p,r) ∈ ordered ys → p ∈ ys ∧ r ∈ ys ∧ q p ≤ q r) ∧
+    (p ∈ ys → r ∈ ys → q p < q r → (p,r) ∈ ordered ys) := by
+  induction ys with
+  | nil => simp [ordered]
+  | cons y ys ih =>
+    obtain ⟨le,tail⟩ := List.pairwise_cons.mp sorted
+    obtain ⟨inc,mem⟩ := ih tail
+    simp only [ordered, List.mem_append, List.mem_map, Prod.mk.injEq, List.mem_cons]
+    constructor
+    · rintro (⟨z,hz,rfl,rfl⟩ | he)
+      · exact ⟨.inl rfl, .inr hz, le _ hz⟩
+      · obtain ⟨hp,hr,lt⟩ := inc he
+        exact ⟨.inr hp, .inr hr, lt⟩
+    · rintro (rfl | hp) (rfl | hr) lt
+      · exact (lt_irrefl _ lt).elim
+      · exact .inl ⟨_,hr,rfl,rfl⟩
+      · exact (lt.not_ge (le _ hp)).elim
+      · exact .inr (mem hp hr lt)
+
+private def untied (k : ℕ) (g : Profile) (xs : List Port) : Bool :=
+  (ordered xs).all fun e => !tieOK k g e.1 e.2
+
+private theorem untied_iff (xs : List Port) :
+    untied k g xs = true ↔ xs.Pairwise (fun p r => tieOK k g p r = false) := by
+  induction xs with
+  | nil => simp [untied, ordered]
+  | cons p ps ih =>
+    unfold untied at *
+    simp only [ordered, List.all_append, Bool.and_eq_true, List.all_map, ih,
+      List.pairwise_cons, List.all_eq_true, Function.comp_apply, Bool.not_eq_true']
+
+private theorem untied_perm {xs ys : List Port} (hp : ys.Perm xs)
+    (hx : untied k g xs = true) : untied k g ys = true := by
+  rw [untied_iff] at hx ⊢
+  have symm : ∀ {p r : Port}, tieOK k g p r = false → tieOK k g r p = false := by
+    rintro ⟨x, b⟩ ⟨y, c⟩
+    cases b <;> cases c <;> simp [tieOK] <;> exact Ne.symm
+  exact (hp.pairwise_iff symm).mpr hx
 
 /-- For each linear order, drop any subset of comparisons which could be ties.
     Keeping even inconsistent choices is safe: we need only include the real one. -/
 private def orders (k : ℕ) (g : Profile) (xs : List Port) : Rule :=
-  xs.permutations.flatMap fun ys =>
+  if untied k g xs then xs.permutations'.map ordered else
+  xs.permutations'.flatMap fun ys =>
     let es := ordered ys
     let ties := es.filter fun e => tieOK k g e.1 e.2
     ties.sublists.map fun drop => es.filter fun e => !drop.contains e
@@ -55,27 +98,33 @@ private theorem orders_sound (h : Local k g q) {xs : List Port}
       exact fun _ _ _ => le_trans
     · simp only [le, Bool.or_eq_true, decide_eq_true_eq]
       exact fun _ _ => le_total _ _
-  have mono {p r : Port} (hp : p ∈ ys) (hr : r ∈ ys)
-      (hlt : ys.idxOf p < ys.idxOf r) : q p ≤ q r := by
-    have H := sorted.rel_getElem_of_lt (List.idxOf_lt_length_iff.mpr hp)
-      (List.idxOf_lt_length_iff.mpr hr) hlt
-    simpa only [List.getElem_idxOf, le, decide_eq_true_eq] using H
+  simp only [le, decide_eq_true_eq] at sorted
   let es := ordered ys
   let ties := es.filter fun e => tieOK k g e.1 e.2
   let drop := ties.filter fun e => q e.1 == q e.2
   refine ⟨es.filter (fun e => !drop.contains e), ?_, ?_⟩
-  · exact List.mem_flatMap.mpr ⟨ys, List.mem_permutations.mpr perm,
-      List.mem_map.mpr ⟨drop, List.mem_sublists.mpr List.filter_sublist, rfl⟩⟩
+  · unfold orders
+    split
+    · rename_i ht
+      have noTies := List.all_eq_true.mp (untied_perm perm ht)
+      have empty : drop = [] := by
+        apply List.eq_nil_iff_forall_not_mem.mpr
+        intro e he
+        obtain ⟨hm,hb⟩ := List.mem_filter.mp (List.mem_filter.mp he).1
+        have hn := noTies e hm
+        simp [hb] at hn
+      exact List.mem_map.mpr ⟨ys, List.mem_permutations'.mpr perm, by simp [empty, es]⟩
+    · exact List.mem_flatMap.mpr ⟨ys, List.mem_permutations'.mpr perm,
+        List.mem_map.mpr ⟨drop, List.mem_sublists.mpr List.filter_sublist, rfl⟩⟩
   intro p r
-  have mem : (p,r) ∈ es ↔ (p ∈ ys ∧ r ∈ ys) ∧ ys.idxOf p < ys.idxOf r := by
-    simp only [es, ordered, List.mem_filter, List.mem_product, decide_eq_true_eq]
+  obtain ⟨inc,mem⟩ := ordered_spec sorted p r
   simp only [List.mem_filter, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, List.contains_iff_mem]
   constructor
   · rintro ⟨he, hn⟩
-    obtain ⟨⟨hp,hr⟩,hlt⟩ := mem.mp he
+    obtain ⟨hp,hr,le⟩ := inc he
     have px := perm.mem_iff.mp hp
     have rx := perm.mem_iff.mp hr
-    refine ⟨px, rx, lt_of_le_of_ne (mono hp hr hlt) ?_⟩
+    refine ⟨px, rx, lt_of_le_of_ne le ?_⟩
     intro eq
     apply hn
     simp only [drop, ties, List.mem_filter, beq_iff_eq]
@@ -83,14 +132,9 @@ private theorem orders_sound (h : Local k g q) {xs : List Port}
   · rintro ⟨px,rx,lt⟩
     have hp := perm.mem_iff.mpr px
     have hr := perm.mem_iff.mpr rx
-    refine ⟨mem.mpr ⟨⟨hp,hr⟩, ?_⟩, ?_⟩
-    · rcases lt_trichotomy (ys.idxOf p) (ys.idxOf r) with l | e | l
-      · exact l
-      · exact (lt.ne (congrArg q ((List.idxOf_inj hp).mp e))).elim
-      · exact (lt.not_ge (mono hr hp l)).elim
-    · intro hd
-      have eq := beq_iff_eq.mp (List.mem_filter.mp hd).2
-      exact lt.ne eq
+    refine ⟨mem hp hr lt, ?_⟩
+    intro hd
+    exact lt.ne (beq_iff_eq.mp (List.mem_filter.mp hd).2)
 
 private def shift (a : ℕ) (p : Port) : Port := (a+p.1, p.2)
 
