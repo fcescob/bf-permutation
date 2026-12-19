@@ -104,10 +104,4 @@ theorem unorientSpokes {n : ℕ} [NeZero n] (e : Equiv.Perm (Fin n)) (i : Fin n)
       simpa [edge, orient, add_sub_cancel, rev, Nat.add_comm] using hh
     · simpa [edge, orient, add_sub_cancel, sub_right_comm (e x) 1 (e i)] using hh
 
-theorem unorient {n : ℕ} [NeZero n] (e : Equiv.Perm (Fin n)) (i : Fin n) (s : Bool)
-    (hc : Cover (orient e i s)) : Cover e := by
-  obtain ⟨rim, sp, h⟩ := hc
-  obtain ⟨rim', h'⟩ := unorientSpokes e i s sp rim h
-  exact ⟨rim', fun a => sp (a - i), h'⟩
-
 end BF

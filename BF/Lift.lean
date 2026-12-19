@@ -336,9 +336,5 @@ theorem singleSpokeCover {n : ℕ} [NeZero n] (hn : 3 ≤ n) (a : Arcs n) (h : a
   · rw [p.spokesAgree i]
     exact p.vertex true (a.f i-1) (a.f i) (cyclicPred hn (a.f i))
 
-theorem cover {n : ℕ} [NeZero n] (hn : 3 ≤ n) (a : Arcs n) (h : a.Filled) : Cover a.f := by
-  obtain ⟨rim, sp, _, hr, hs, hv⟩ := a.singleSpokeCover hn h
-  exact ⟨rim, sp, hr, hs, hv⟩
-
 end Arcs
 end BF

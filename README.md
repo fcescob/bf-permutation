@@ -8,7 +8,7 @@ This is the cycle-permutation case of Berge–Fulkerson. It does not prescribe t
 
 ## Check the Lean proof
 
-With Lean and Mathlib pinned to 4.36.0, run from the repository root:
+Use Lean 4.36.0 (selected by `lean-toolchain` with Elan). From the repository root, fetch the pinned Mathlib dependencies and build:
 
 ```sh
 lake exe cache get
@@ -28,7 +28,7 @@ The expected axiom list is `propext`, `Classical.choice`, `Quot.sound` only. The
 
 The [certificate](BF/Certificate.lean) contains packed windows in both orientations, possible overlaps and hints for ruling out transitions. The [verifier](BF/Slide.lean) accounts for every possible extension. A discarded transition must violate the order constraints, contradict a specific set of failed corner tests, or strictly increase a potential that never decreases. A closed walk cannot increase that potential. The surviving windows give the inequalities used in the [global contradiction](BF/Global.lean).
 
-The build uses the checked-in certificate. To regenerate it, run `python3 -B checker/certificate.py` and rebuild. The generator is untrusted: a missing case or invalid witness cannot establish the result.
+Every certificate and verifier needed by Lean is included. The build needs neither a generator nor any other research checkout.
 
 ## Reproduce the paper
 
